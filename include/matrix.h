@@ -452,17 +452,82 @@ Matrix *M_mul(Matrix *_mat_left, Matrix *_mat_right) {/*
         int mid = _mat_left->column;
         int column = _mat_right->column;
         int i, j, k;
-        MATRIX_TYPE *_data = (MATRIX_TYPE *) malloc((row * column) * sizeof(MATRIX_TYPE));
-        MATRIX_TYPE temp = 0;
-        /*Ergodic*/
-        for (i = 0; i < row; i++) {
-            for (j = 0; j < column; j++) {
-                /*Caculate Element*/
-                temp = 0;
+        size_t total = (size_t) row * (size_t) column;
+        MATRIX_TYPE *_data = (MATRIX_TYPE *) calloc(total > 0 ? total : 1, sizeof(MATRIX_TYPE));
+        const MATRIX_TYPE *left_data = _mat_left->data;
+        const MATRIX_TYPE *right_data = _mat_right->data;
+        /* Use cache-friendly i-k-j order with 4-row / 64-column tiling.
+         * Each output element still accumulates sequentially in k = 0..mid-1. */
+        if (column == 1) {
+            for (i = 0; i + 3 < row; i += 4) {
+                const MATRIX_TYPE *a0 = left_data + (size_t) (i + 0) * (size_t) mid;
+                const MATRIX_TYPE *a1 = left_data + (size_t) (i + 1) * (size_t) mid;
+                const MATRIX_TYPE *a2 = left_data + (size_t) (i + 2) * (size_t) mid;
+                const MATRIX_TYPE *a3 = left_data + (size_t) (i + 3) * (size_t) mid;
+                MATRIX_TYPE s0 = 0, s1 = 0, s2 = 0, s3 = 0;
                 for (k = 0; k < mid; k++) {
-                    temp += (_mat_left->data[i * mid + k]) * (_mat_right->data[k * column + j]);
+                    MATRIX_TYPE bk = right_data[k];
+                    s0 += a0[k] * bk;
+                    s1 += a1[k] * bk;
+                    s2 += a2[k] * bk;
+                    s3 += a3[k] * bk;
                 }
-                _data[i * column + j] = temp;
+                _data[i + 0] = s0;
+                _data[i + 1] = s1;
+                _data[i + 2] = s2;
+                _data[i + 3] = s3;
+            }
+            for (; i < row; i++) {
+                const MATRIX_TYPE *a0 = left_data + (size_t) i * (size_t) mid;
+                MATRIX_TYPE s0 = 0;
+                for (k = 0; k < mid; k++) {
+                    s0 += a0[k] * right_data[k];
+                }
+                _data[i] = s0;
+            }
+        } else {
+            const int j_block = 64;
+            int jb;
+            for (i = 0; i + 3 < row; i += 4) {
+                const MATRIX_TYPE *a0 = left_data + (size_t) (i + 0) * (size_t) mid;
+                const MATRIX_TYPE *a1 = left_data + (size_t) (i + 1) * (size_t) mid;
+                const MATRIX_TYPE *a2 = left_data + (size_t) (i + 2) * (size_t) mid;
+                const MATRIX_TYPE *a3 = left_data + (size_t) (i + 3) * (size_t) mid;
+                MATRIX_TYPE *c0 = _data + (size_t) (i + 0) * (size_t) column;
+                MATRIX_TYPE *c1 = _data + (size_t) (i + 1) * (size_t) column;
+                MATRIX_TYPE *c2 = _data + (size_t) (i + 2) * (size_t) column;
+                MATRIX_TYPE *c3 = _data + (size_t) (i + 3) * (size_t) column;
+                for (jb = 0; jb < column; jb += j_block) {
+                    int j_end = (jb + j_block < column) ? (jb + j_block) : column;
+                    for (k = 0; k < mid; k++) {
+                        MATRIX_TYPE v0 = a0[k];
+                        MATRIX_TYPE v1 = a1[k];
+                        MATRIX_TYPE v2 = a2[k];
+                        MATRIX_TYPE v3 = a3[k];
+                        const MATRIX_TYPE *b = right_data + (size_t) k * (size_t) column;
+                        for (j = jb; j < j_end; j++) {
+                            MATRIX_TYPE bj = b[j];
+                            c0[j] += v0 * bj;
+                            c1[j] += v1 * bj;
+                            c2[j] += v2 * bj;
+                            c3[j] += v3 * bj;
+                        }
+                    }
+                }
+            }
+            for (; i < row; i++) {
+                const MATRIX_TYPE *a0 = left_data + (size_t) i * (size_t) mid;
+                MATRIX_TYPE *c0 = _data + (size_t) i * (size_t) column;
+                for (jb = 0; jb < column; jb += j_block) {
+                    int j_end = (jb + j_block < column) ? (jb + j_block) : column;
+                    for (k = 0; k < mid; k++) {
+                        MATRIX_TYPE v0 = a0[k];
+                        const MATRIX_TYPE *b = right_data + (size_t) k * (size_t) column;
+                        for (j = jb; j < j_end; j++) {
+                            c0[j] += v0 * b[j];
+                        }
+                    }
+                }
             }
         }
         _mat_result->row = row;
